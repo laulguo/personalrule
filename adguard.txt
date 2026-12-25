@@ -1,8 +1,8 @@
-[Adblock Plus 2.0]
 ! Title: JumpingFilters
 ! Expires: Never
-! Version: 20220815
-! Last Modified: 2022年08月15日 23:27
+! Version: 20220307
+! Last Modified: 2022年03月07日 17:06
 ! Homepage: https://github.com/laulguo/personalrule
 ! Start
-|http$replace=/target="_blank"/target="_self"/
+*.*$subdocument,replace=/target="_blank"|target='_blank'|target=_blank/target=_self/s
+|http$replace=/target="_blank"|target='_blank'/target="_self"/
