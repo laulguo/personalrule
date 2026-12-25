@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         超级拖拽（任意方向后台打开）
 // @namespace    local.superdrag
-// @version      1.1.1
-// @description  任意方向拖拽链接/伪链接/图片/网址文字→后台新标签页打开，拖拽普通文字→后台搜索（默认百度，支持油猴菜单切换引擎与站点开关）
+// @version      1.1.4
+// @description  任意方向拖拽链接/伪链接/图片/网址文字→后台新标签页打开，拖拽普通文字→后台搜索（默认百度，支持油猴菜单切换引擎）
 // @match        *://*/*
 // @match        file:///*
 // @grant        GM_openInTab
@@ -11,7 +11,7 @@
 // @grant        GM_registerMenuCommand
 // @grant        GM_unregisterMenuCommand
 // @grant        unsafeWindow
-// @run-at       document-start
+// @run-at       document-idle
 // @charset      UTF-8
 // ==/UserScript==
 
@@ -23,8 +23,7 @@
 const CFG = {
     minPx: 15,            // 最小拖动距离（px），防止轻点或框选时误触
     maxUrlChars: 200,     // 文本按网址直开时的最大长度
-    maxSearchChars: 2000, // 普通文字拖拽搜索的最大长度
-    excludeHosts: []      // 代码内置排除站点（hostname 片段，如 ['docs.qq.com']），与菜单开关合并生效
+    maxSearchChars: 2000  // 普通文字拖拽搜索的最大长度
 };
 
 const SEARCH_ENGINES = {
@@ -35,8 +34,7 @@ const SEARCH_ENGINES = {
 
 const STORE_KEYS = {
     engine: 'superdrag_engine_key',
-    customUrl: 'superdrag_custom_search_url',
-    disabledHosts: 'superdrag_disabled_hosts'
+    customUrl: 'superdrag_custom_search_url'
 };
 
 // 实例互斥（兼容旧版属性名并升级版本号，避免旧脚本未关闭时重复触发）
@@ -57,7 +55,6 @@ const STATIC_URL_RE = /\b(?:(?:window|self|globalThis)\.open|location\.(?:assign
 
 const gmGet = (k, d) => { try { return typeof GM_getValue === 'function' ? GM_getValue(k, d) : d; } catch { return d; } };
 const gmSet = (k, v) => { try { if (typeof GM_setValue === 'function') GM_setValue(k, v); } catch {} };
-const getHostKey = () => location.hostname || (location.protocol === 'file:' ? 'file://' : '');
 const getCustomUrl = () => String(gmGet(STORE_KEYS.customUrl, '') || '').trim();
 
 function getEngineKey() {
@@ -71,26 +68,6 @@ function buildSearchUrl(text) {
     const encoded = encodeURIComponent(text);
     const url = tpl.includes('%s') ? tpl.replace(/%s/g, encoded) : (tpl + encoded);
     return /^https?:\/\//i.test(url) ? url : SEARCH_ENGINES.baidu.url.replace('%s', encoded);
-}
-
-function getDisabledHosts() {
-    const raw = gmGet(STORE_KEYS.disabledHosts, []);
-    if (Array.isArray(raw)) return raw.filter(Boolean);
-    if (typeof raw === 'string') {
-        try {
-            const parsed = JSON.parse(raw);
-            if (Array.isArray(parsed)) return parsed.filter(Boolean);
-        } catch {}
-    }
-    return [];
-}
-
-function isHostDisabled() {
-    const host = getHostKey();
-    return Boolean(host) && (
-        CFG.excludeHosts.some(h => h && host.includes(h)) ||
-        getDisabledHosts().includes(host)
-    );
 }
 
 const menuIds = [];
@@ -132,21 +109,6 @@ function refreshMenu() {
         refreshMenu();
     });
 
-    const host = getHostKey();
-    if (host) {
-        const disabled = getDisabledHosts().includes(host);
-        addMenu(
-            disabled ? `🚫 当前站点已禁用（点击启用：${host}）` : `✅ 当前站点已启用（点击禁用：${host}）`,
-            () => {
-                const list = getDisabledHosts();
-                const i = list.indexOf(host);
-                if (i >= 0) list.splice(i, 1);
-                else list.push(host);
-                gmSet(STORE_KEYS.disabledHosts, list);
-                refreshMenu();
-            }
-        );
-    }
 }
 
 /* ══════════════ URL、图片与 DOM 工具 ══════════════ */
@@ -218,15 +180,22 @@ function resolveImageUrl(img) {
     return '';
 }
 
+function decodeBase64(payload) {
+    const data = payload.replace(/\s+/g, '');
+    if (typeof Uint8Array.fromBase64 === 'function') return Uint8Array.fromBase64(data);
+    const binary = atob(data);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return bytes;
+}
+
 function dataUrlToBlobUrl(dataUrl) {
     const m = /^data:([^;,]+)?(;base64)?,(.*)$/is.exec(dataUrl);
     if (!m) return '';
     const type = (m[1] || 'image/png').trim();
     const payload = m[3] || '';
     try {
-        const blob = m[2]
-            ? new Blob([Uint8Array.from(atob(payload.replace(/\s+/g, '')), c => c.charCodeAt(0))], { type })
-            : new Blob([decodeURIComponent(payload)], { type });
+        const blob = new Blob([m[2] ? decodeBase64(payload) : decodeURIComponent(payload)], { type });
         const url = URL.createObjectURL(blob);
         setTimeout(() => { try { URL.revokeObjectURL(url); } catch {} }, 300000);
         return url;
@@ -249,24 +218,17 @@ function walkEventElements(event) {
     return out;
 }
 
-function isEditableNode(node) {
-    let el = node?.nodeType === 3 ? node.parentElement : node;
-    if (el?.nodeType === 1 && el.isContentEditable) return true;
-    while (el && el.nodeType === 1) {
-        if (el.getAttribute?.('contenteditable') === 'false') return false;
-        if (el.tagName === 'TEXTAREA') return !el.disabled && !el.readOnly;
-        if (el.tagName === 'INPUT') {
-            if (!NON_TEXT_INPUT_TYPES.has(String(el.type || 'text').toLowerCase())) {
-                return !el.disabled && !el.readOnly;
-            }
-        }
-        if (el.getAttribute?.('role') === 'textbox') return true;
-        el = el.parentElement || el.getRootNode?.()?.host || null;
+// 事件路径已包含祖先和 Shadow DOM 宿主，每个节点只检查自身。
+function isEditableElement(el) {
+    if (el.isContentEditable) return true;
+    if (el.getAttribute('contenteditable') === 'false') return false;
+    if (el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && !NON_TEXT_INPUT_TYPES.has(el.type))) {
+        return !el.disabled && !el.readOnly;
     }
-    return false;
+    return el.getAttribute('role') === 'textbox';
 }
 
-const isEditableEvent = event => walkEventElements(event).some(isEditableNode);
+const isEditableEvent = event => walkEventElements(event).some(isEditableElement);
 
 function isPointInSelection(x, y) {
     try {
@@ -316,15 +278,19 @@ function collectClickHandlers(el) {
     return out;
 }
 
-function inspectPseudoLink(el) {
-    if (!el || el.nodeType !== 1 || PSEUDO_SKIP_TAGS.has(el.tagName) || isEditableNode(el)) return null;
+function inspectPseudoLink(el, previous) {
+    if (PSEUDO_SKIP_TAGS.has(el.tagName)) return null;
 
     for (const fn of collectClickHandlers(el)) {
+        // 只复用动态处理函数引用，拖拽结束时仍会调用它读取最新地址。
+        if (!previous?.url && previous?.el === el && previous.handler === fn && previous.baseURI === document.baseURI) {
+            return previous;
+        }
         let src = '';
         try { src = Function.prototype.toString.call(fn); } catch { continue; }
         if (!src || src.length > 800 || !WINDOW_OPEN_RE.test(src) || LOCATION_NAV_RE.test(src)) continue;
         const url = extractStaticUrl(src);
-        return url ? { el, url, handler: null } : { el, url: '', handler: fn };
+        return { el, url, handler: fn, baseURI: document.baseURI };
     }
 
     const inlineOnclick = el.getAttribute?.('onclick');
@@ -381,9 +347,11 @@ function captureOpenUrl(fn, el) {
     return captured;
 }
 
-function findDragTarget(event) {
+function findDragTarget(path, { preparing = false, previous } = {}) {
+    const editable = path.some(isEditableElement);
+    if (preparing && editable) return null;
     let firstImg = null;
-    for (const el of walkEventElements(event)) {
+    for (const el of path) {
         if (el.tagName === 'BODY' || el.tagName === 'HTML') break;
 
         if (el.tagName === 'A') {
@@ -392,8 +360,10 @@ function findDragTarget(event) {
         }
         if (!firstImg && el.tagName === 'IMG') firstImg = el;
 
-        const pseudo = inspectPseudoLink(el);
+        if (editable) continue;
+        const pseudo = inspectPseudoLink(el, previous);
         if (pseudo) {
+            if (preparing) return { kind: 'pseudo-link', pseudo };
             return {
                 kind: 'pseudo-link',
                 payload: pseudo.url,
@@ -403,6 +373,7 @@ function findDragTarget(event) {
             };
         }
     }
+    if (preparing) return null;
     const imgUrl = resolveImageUrl(firstImg);
     return imgUrl ? { kind: 'image', payload: imgUrl } : null;
 }
@@ -410,25 +381,12 @@ function findDragTarget(event) {
 /* ══════════════ 实例互斥 ══════════════ */
 
 function claimOwner() {
-    const stamp = () => {
-        const el = document.documentElement;
-        if (!el) return false;
-        try {
-            if ((parseFloat(el.getAttribute(OWNER_ATTR) || '0') || 0) >= OWNER_VER) return false;
-            el.setAttribute(OWNER_ATTR, String(OWNER_VER));
-        } catch {}
-        return true;
-    };
-    if (document.documentElement) return stamp();
-
-    const onReady = () => {
-        if (!document.documentElement) return;
-        document.removeEventListener('readystatechange', onReady, true);
-        document.removeEventListener('DOMContentLoaded', onReady, true);
-        stamp();
-    };
-    document.addEventListener('readystatechange', onReady, true);
-    document.addEventListener('DOMContentLoaded', onReady, true);
+    const el = document.documentElement;
+    if (!el) return true;
+    try {
+        if ((parseFloat(el.getAttribute(OWNER_ATTR) || '0') || 0) >= OWNER_VER) return false;
+        el.setAttribute(OWNER_ATTR, String(OWNER_VER));
+    } catch {}
     return true;
 }
 
@@ -455,8 +413,9 @@ class SuperDrag {
         this[e.type]?.(e);
     }
 
-    armPseudoLink(el) {
+    armPseudoLink(pseudo) {
         this.disarmPseudoLink();
+        const el = pseudo.el;
         try {
             const hadAttr = el.hasAttribute('draggable');
             const prevAttr = hadAttr ? (el.getAttribute('draggable') || '') : '';
@@ -469,7 +428,7 @@ class SuperDrag {
                 prevUserDragPrio = el.style.getPropertyPriority('-webkit-user-drag');
                 el.style.setProperty('-webkit-user-drag', 'element', 'important');
             }
-            this.armed = { el, hadAttr, prevAttr, touchedUserDrag, prevUserDrag, prevUserDragPrio };
+            this.armed = { el, pseudo, hadAttr, prevAttr, touchedUserDrag, prevUserDrag, prevUserDragPrio };
         } catch {}
     }
 
@@ -500,15 +459,15 @@ class SuperDrag {
     }
 
     mousedown(e) {
-        if (e.button !== 0 || isHostDisabled()) return;
+        if (e.button !== 0) return;
         this.reset();
         this.seq++;
         this.leftDown = true;
         this.start = { sx: e.screenX || 0, sy: e.screenY || 0, cx: e.clientX || 0, cy: e.clientY || 0 };
 
-        if (!isEditableEvent(e) && !isPointInSelection(this.start.cx, this.start.cy)) {
-            const hit = findDragTarget(e);
-            if (hit?.kind === 'pseudo-link') this.armPseudoLink(hit.el);
+        if (!isPointInSelection(this.start.cx, this.start.cy)) {
+            const hit = findDragTarget(walkEventElements(e), { preparing: true });
+            if (hit?.pseudo) this.armPseudoLink(hit.pseudo);
         }
     }
 
@@ -524,7 +483,7 @@ class SuperDrag {
     }
 
     dragstart(e) {
-        if (!this.leftDown || isHostDisabled() || !e.dataTransfer) return;
+        if (!this.leftDown || !e.dataTransfer) return;
         this.activeSeq = this.seq;
         this.dragOrigin = e.target || null;
         const dt = e.dataTransfer;
@@ -537,7 +496,7 @@ class SuperDrag {
 
         // 1. 元素拖拽（非纯文本选区）：由内向外优先识别 <a> 链接、JS 伪链接，再回退 <img>
         if (!targetIsText) {
-            const hit = findDragTarget(e);
+            const hit = findDragTarget(walkEventElements(e), { previous: this.armed?.pseudo });
             if (hit) {
                 this.drag = hit;
                 if (hit.kind === 'pseudo-link' && !types.length) {
