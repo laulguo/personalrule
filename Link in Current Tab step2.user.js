@@ -1,12 +1,14 @@
 // ==UserScript==
 // @name          Link in Current Tab
 // @author        paul_guo/Claude Opus 4.6
-// @version       20260326v2
+// @version       20261209
 // @include       *.baidu.*
 // @include       *qidian.com*
 // @include       *zhihu.com*
 // @include       *hupu.com*
 // @include       *lkong.com*
+// @exclude       https://www.baidu.com/
+// @exclude       http://www.baidu.com/
 // @namespace     *
 // @grant         none
 // @updateURL https://raw.githubusercontent.com/laulguo/personalrule/master/Link%20in%20Current%20Tab%20step2.user.js
