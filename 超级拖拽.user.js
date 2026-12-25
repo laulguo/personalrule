@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         超级拖拽（任意方向后台打开）
 // @namespace    local.superdrag
-// @version      1.1.4
+// @version      1.1.5
 // @description  任意方向拖拽链接/伪链接/图片/网址文字→后台新标签页打开，拖拽普通文字→后台搜索（默认百度，支持油猴菜单切换引擎）
 // @match        *://*/*
 // @match        file:///*
@@ -12,6 +12,7 @@
 // @grant        GM_unregisterMenuCommand
 // @grant        unsafeWindow
 // @run-at       document-idle
+// @noframes
 // @charset      UTF-8
 // ==/UserScript==
 
